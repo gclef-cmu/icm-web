@@ -57,6 +57,11 @@ COURSE_DEST = CONTENT / "course"
 COURSE_SKIP_FILES = {"README.md"}  # contributor placeholder, not a course page
 # Unreleased staging dirs in icm-f26 — never mirrored, never in the TOC.
 COURSE_SKIP_DIRS = {("assignments", "harry")}
+# Pages that mirror into content/course/ but stay out of the sidebar: built as
+# orphans with `nosearch` (see with_hidden_metadata), reachable only by URL.
+# Matched by stem against icm-f26/'s top level: a page (concert.md) or a
+# folder, all of whose .md pages are unlisted (concert/ -> /course/concert/).
+COURSE_UNLISTED = {"concert"}
 COURSE_CAPTION = "- caption: Course Information"
 # Sidebar order for course pages/sections; anything not listed sorts after.
 COURSE_ORDER = ("home", "about", "schedule", "assignments", "resources", "showcase")
@@ -1004,7 +1009,7 @@ def _toc_entry(path: Path, indent: str) -> list[str]:
     return lines
 
 
-def part_entries(root: Path, key) -> list[str]:
+def part_entries(root: Path, key, unlisted: frozenset[str] = frozenset()) -> list[str]:
     """TOC `chapters:` lines for one mirrored directory tree.
 
     Top-level pages become flat `file:` entries; a subdirectory's index.md
@@ -1014,9 +1019,17 @@ def part_entries(root: Path, key) -> list[str]:
     level deeper under that index. Every entry whose H1 contains a colon
     gets a `title:` override truncated at that colon, so the sidebar shows
     short labels ("Assignment 6") while pages keep their full titles.
+    Top-level pages/folders whose stem is in `unlisted` (COURSE_UNLISTED)
+    are left out.
     """
     entries = sorted(
-        (p for p in root.iterdir() if p.is_dir() or p.suffix == ".md"), key=key
+        (
+            p
+            for p in root.iterdir()
+            if (p.is_dir() or p.suffix == ".md")
+            and p.stem not in unlisted
+        ),
+        key=key,
     )
     body: list[str] = []
     for p in entries:
@@ -1084,7 +1097,7 @@ def replace_toc_part(caption: str, body: list[str] | None, required: bool = Fals
 def regenerate_course_toc() -> None:
     """Rebuild the "Course Information" part from content/course/ + the Pyquist tail."""
     body = ["  " + COURSE_CAPTION, "    chapters:"]
-    body += part_entries(COURSE_DEST, course_order_key)
+    body += part_entries(COURSE_DEST, course_order_key, frozenset(COURSE_UNLISTED))
     body += PYQUIST_TOC_TAIL
     replace_toc_part(COURSE_CAPTION, body, required=True)
 
@@ -1119,7 +1132,10 @@ def mirror_course() -> None:
             continue
         dest = COURSE_DEST / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        if src.suffix == ".md" and Path(rel.parts[0]).stem in COURSE_UNLISTED:
+            dest.write_text(with_hidden_metadata(src.read_text()))
+        else:
+            shutil.copy2(src, dest)
         copied += 1
 
     print(f"  course  {copied} file(s)  <- icm-f26/")
